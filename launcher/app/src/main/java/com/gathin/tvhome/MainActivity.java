@@ -445,6 +445,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // adb_wifi_on_boot (config.xml, a theme or its Launcher settings row): Android switches Wireless debugging
         // off at every boot; the first Home of a boot turns it back on, once. Same grant.
         if (cfg.adbWifiOnBoot) AdbWifiOnBoot.apply(this);
+        // wake_after_boot_power: a BLE remote's power key on reconnect sleeps the TV just after boot (ruwido remote on
+        // the Skyworth HP4609 stick); the first screen-off within the window is undone, once per boot. Armed once per
+        // process.
+        if (cfg.wakeAfterBootPower) WakeAfterBootPower.start(this, cfg.wakeAfterBootPowerSeconds);
         settingsRevision = settingsRevision();
         applyViewInputsHandler(cfg.handleViewInputs);
         settingsKeycodes = cfg.settingsKeycodes;

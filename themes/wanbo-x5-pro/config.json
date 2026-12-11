@@ -42,5 +42,6 @@
     "HomeKeyService",
     "InputKeyService"
   ],
-  "grid_top": 32
+  "grid_top": 32,
+  "wake_after_boot_power": true
 }

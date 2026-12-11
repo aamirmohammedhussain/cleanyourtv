@@ -1375,6 +1375,27 @@ is Android's, so the TV still turns off from it. An owner who wants the one-pres
 putting the stock launcher back — `tools/restore.sh <list> <stock launcher>` — and hands Home back to it
 at the same time.
 
+## The TV goes to sleep a few seconds after it starts, with nobody pressing power
+
+Some Bluetooth remotes send their power key when they reconnect after a boot, and Android's short power
+press puts the set to sleep just after Home appears. Seen on the Skyworth Google TV stick in a Wanbo X5 Pro
+projector (`HP4609-Skyworth`, Google TV 14, `C3.2.5`) with a du operator remote that names itself "ruwido
+BLE Keyboard": `logcat` showed `KEY_POWER` about 190 ms after the remote connected, then `Going to sleep
+due to power_button`, and the owner had to press Home to wake it. On that stick every sleep and wake also
+empties the accessibility list, which is why `keep_key_services` allows 12 put-backs in 10 minutes.
+
+On such a set, turn on `wake_after_boot_power` (`config.xml` or a theme): the first screen-off within
+`wake_after_boot_power_seconds` (60 by default, 10 to 300) of boot is undone, once per boot. A later sleep,
+or a second one in the window, is left alone, so a TV switched off on purpose stays off; one switched off
+by hand within that first minute is woken once. It needs Home's process up before the remote reconnects.
+Android 14 may ignore the wake-up for an app that targets API 34 unless its `TURN_SCREEN_ON` app-op is
+allowed; the launcher logs each wake and, a second later, whether the screen came on:
+
+```sh
+tools/tv.py 'logcat -d -s TvHome.BootWake:I PowerManagerService:I'
+tools/tv.py 'appops set com.gathin.tvhome TURN_SCREEN_ON allow'
+```
+
 ## The soundbar on ARC/eARC falls asleep and the TV does not wake it
 
 A soundbar on the TV's ARC or eARC port can go to standby on its own after a stretch of silence while

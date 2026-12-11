@@ -194,6 +194,10 @@ final class Config {
     final List<String> keepKeyServices;
     /** Home turns Wireless debugging back on once per boot (adb_wifi_on_boot; AdbWifiOnBoot). */
     final boolean adbWifiOnBoot;
+    /** A screen-off soon after boot is undone once, for remotes sending power on reconnect (wake_after_boot_power). */
+    final boolean wakeAfterBootPower;
+    /** How long after boot that holds, 10 to 300 s (wake_after_boot_power_seconds; WakeAfterBootPower). */
+    final int wakeAfterBootPowerSeconds;
     /** Whether themes may show a wallpaper (config.json, wallpaper). */
     final boolean wallpaperEnabled;
     /** Full-screen picture behind the launcher, or null for the plain colour. */
@@ -289,7 +293,8 @@ final class Config {
                    boolean keyFilter, boolean dockGlass, String glowStyle, boolean wallpaperCaptions,
                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly,
-                   int openOnStartNetworkWait, int gridTop, boolean iconOnlyVpn) {
+                   int openOnStartNetworkWait, int gridTop, boolean iconOnlyVpn, boolean wakeAfterBootPower,
+                   int wakeAfterBootPowerSeconds) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
         this.inputKeycodes = inputKeycodes;
@@ -340,6 +345,8 @@ final class Config {
         this.iconOnlyButtons = iconOnlyButtons;
         this.iconOnlyInputs = iconOnlyInputs;
         this.iconOnlyVpn = iconOnlyVpn;
+        this.wakeAfterBootPower = wakeAfterBootPower;
+        this.wakeAfterBootPowerSeconds = wakeAfterBootPowerSeconds;
         this.libraryButton = libraryButton;
         this.showLibraryPill = showLibraryPill;
         this.wifiLabelWidth = wifiLabelWidth;
@@ -491,6 +498,8 @@ final class Config {
         boolean restoreKeyServices = res.getBoolean(R.bool.restore_key_services);
         List<String> keepKeyServices = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.keep_key_services)));
         boolean adbWifiOnBoot = res.getBoolean(R.bool.adb_wifi_on_boot);
+        boolean wakeAfterBootPower = res.getBoolean(R.bool.wake_after_boot_power);
+        int wakeAfterBootPowerSeconds = res.getInteger(R.integer.wake_after_boot_power_seconds);
         int[] inputKeycodes = res.getIntArray(R.array.input_key_keycodes);
         boolean handleViewInputs = res.getBoolean(R.bool.handle_view_inputs);
         List<String> appKeys = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.app_keys)));
@@ -603,6 +612,9 @@ final class Config {
             restoreKeyServices = bool(json, "restore_key_services", restoreKeyServices);
             keepKeyServices = stringList(json, "keep_key_services", keepKeyServices);
             adbWifiOnBoot = bool(json, "adb_wifi_on_boot", adbWifiOnBoot);
+            wakeAfterBootPower = bool(json, "wake_after_boot_power", wakeAfterBootPower);
+            wakeAfterBootPowerSeconds = integer(json, "wake_after_boot_power_seconds", wakeAfterBootPowerSeconds,
+                    10, 300);
             inputKeycodes = intArray(json, "input_key_keycodes", inputKeycodes);
             handleViewInputs = bool(json, "handle_view_inputs", handleViewInputs);
             appKeys = stringList(json, "app_keys", appKeys);
@@ -707,7 +719,8 @@ final class Config {
                 consumeVolumeKeys, powerOnHome, homeLongPressHome, wifiStatusWarnings, topBarApps, showGreeting, headerWhite, clockWallpaper,
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly,
-                Math.max(0, Math.min(600, openOnStartNetworkWait)), Math.max(0, Math.min(200, gridTop)), iconOnlyVpn);
+                Math.max(0, Math.min(600, openOnStartNetworkWait)), Math.max(0, Math.min(200, gridTop)), iconOnlyVpn,
+                wakeAfterBootPower, WakeAfterBootPower.clampSeconds(wakeAfterBootPowerSeconds));
     }
 
     /**

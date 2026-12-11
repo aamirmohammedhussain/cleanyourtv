@@ -18,6 +18,14 @@
          list (ServiceRepair). Granted with pm grant by build-and-install when a helper is enabled. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- wake_after_boot_power (WakeAfterBootPower): a wake lock held about a second turns the screen back on after a
+         remote's power key put the TV to sleep just after boot. WAKE_LOCK is a normal permission, granted at install.
+         TURN_SCREEN_ON is an app-op permission: Android 14 lets ACQUIRE_CAUSES_WAKEUP wake the screen for an app
+         targeting API 34 only once it is allowed (appops set <package> TURN_SCREEN_ON allow); declared so it can be,
+         and ignored on releases that do not know it. Nothing uses either while the switch is off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON"
+        tools:ignore="ProtectedPermissions" />
     <!-- YaOS (Yandex TV OS): HDMI, AV and the tuner all play in com.yandex.tv.live, whose activities require
          this permission (protection level normal, so it is granted at install). Ignored on other TVs. -->
     <uses-permission android:name="yandex.tv.permission.ACCESS_TV_SOURCE" />
