@@ -23,12 +23,14 @@ owns, and a fix that skipped the checks would take that TV off Wi-Fi with no way
 
 Exit codes: 0 in sync (or fixed), 1 drift, an incomplete fix, or packages a safety check left on,
 2 the TV or the list could not be read, which includes ADB timing out or failing partway (after which
-a --fix may be partial, and the next check says what is left), a run with no TV_HOST set or no ADB
+a --fix may be partial, and the next check says what is left), a TV that cannot say which app owns
+Home (no `cmd`, and `dumpsys activity` shows none, #795), a run with no TV_HOST set or no ADB
 client to read the TV with, or the command line asked for something this script does not do, which
-includes naming a launcher the TV does not have. That last one matters: README.md tells an owner to
+includes naming a launcher the TV does not have: not installed, or installed with no HOME activity
+(a disabled launcher, or an app that is not one). That last one matters: README.md tells an owner to
 run this from a weekly job and hear about it on exit 1, so a mistyped flag must not come back as
-drift, nor a mistyped launcher as "nothing drifted". A recovery record --fix cannot read or update is
-2 as well, with nothing changed on the TV.
+drift, nor a mistyped launcher as "nothing drifted" or as drift no --fix can clear. A recovery record
+--fix cannot read or update is 2 as well, with nothing changed on the TV.
 """
 import os
 import re
@@ -61,6 +63,9 @@ FACTORY_HOME_RE = re.compile(r"factorytest|factory_test|factorymode", re.I)
 # The first-run wizard's app. Android deletes a Wi-Fi network saved by it the moment it is disabled.
 SETUPWRAITH = "com.google.android.tungsten.setupwraith"
 INPUT_PERMISSION = "android.permission.TV_INPUT_HARDWARE"
+# What asks_for_input_hardware answers when Android's watchdog has switched dumps off: "Service dumps
+# disabled due to hung system process" until a reboot (docs/TROUBLESHOOTING.md).
+HUNG = "hung"
 # Only the package's own "requested permissions" block counts: a vendor app in a shared UID would
 # otherwise match through its shared user's permissions, the same reason disable.sh scopes its grep.
 REQUESTED_RE = re.compile(r"requested permissions:(.*?)"
@@ -73,10 +78,49 @@ HOME_QUERY = ("cmd package resolve-activity --brief -a android.intent.action.MAI
               "-c android.intent.category.HOME")
 CLAIMS_QUERY = ("cmd package query-activities --brief -a android.intent.action.MAIN "
                 "-c android.intent.category.HOME")
+# `cmd` arrived with Android 7. Before it HOME_QUERY answers the shell's own error, and every run
+# reported "Home is nothing" as drift, exit 1 (#795). The framework has printed the process that holds
+# Home since 4.x, the line disable.sh reads: `dumpsys activity` says
+# "mHomeProcess: ProcessRecord{52f4a5c8 2f4b:com.google.android.tvlauncher/u0a56}". The second field
+# is a pid that can carry letters (2f4b), so it is matched as anything up to the colon, not as digits.
+HOME_PROCESS_QUERY = "dumpsys activity"
+HOME_PROCESS_RE = re.compile(r"mHomeProcess:\s*ProcessRecord\{\S+\s+[^\s:]+:([^/\s}]+)/")
+# What a working `cmd` answers when nothing handles HOME: the TV did answer, and it said "no Home".
+NO_HOME_ANSWER = "No activity found"
 
 
 def home_of(component):
     return component.split("/", 1)[0] if component else None
+
+
+def home_from_dumpsys(dev):
+    """The package `dumpsys activity` says holds Home, or None when it names none (#795)."""
+    match = HOME_PROCESS_RE.search(recovery.shell(dev, HOME_PROCESS_QUERY))
+    if not match:
+        return None
+    # A process can carry a suffix after a colon (com.example.tv:remote); the package is the part before.
+    package = match.group(1).split(":", 1)[0]
+    # Like every name read from the TV, it has to look like a package before it is trusted.
+    return package if recovery.PACKAGE_RE.fullmatch(package) else None
+
+
+def read_home(dev):
+    """(home, readable): what the TV says holds Home, and whether it could say at all.
+
+    home is package/activity from `cmd`, or a bare package from dumpsys on a firmware without `cmd`
+    (home_of takes either). readable is False only when neither could name it. A TV whose `cmd`
+    answers "No activity found" has said something, that nothing answers HOME: that is (None, True),
+    drift that --fix can clear, and dumpsys is not asked to overrule it.
+    """
+    home = recovery.query_home(dev)
+    if home is not None:
+        return home, True
+    # query_home folds two answers into None, and it is shared with recovery.save(), so it stays as it
+    # is: ask again, on this failing path only, to tell "nothing answers HOME" from "could not say".
+    if NO_HOME_ANSWER in recovery.shell(dev, HOME_QUERY):
+        return None, True
+    home = home_from_dumpsys(dev)
+    return home, home is not None
 
 
 def home_activities(dev):
@@ -127,7 +171,14 @@ def expected_launcher(installed, preferred=None):
 
 def inspect(dev, listed, preferred=None):
     installed, disabled = recovery.query_packages(dev)
-    home = recovery.query_home(dev)
+    home, readable = read_home(dev)
+    if not readable:
+        # Not "Home is nothing": the TV could not say, and a report would give a weekly job exit 1,
+        # "the TV drifted", for a check that did not run. main() answers 2 for this stop, as it does
+        # for the empty package list above (#795).
+        raise SystemExit("could not read which app owns Home: this TV has no answer to `cmd package "
+                         "resolve-activity` (Android before 7 has no `cmd`) and `dumpsys activity` "
+                         "names no Home process, so there is no report and nothing was changed.")
     back_on = [name for name in listed if name in installed and name not in disabled]
     gone = [name for name in listed if name not in installed]
     # Home on a package the list disables is drift, and so is Home anywhere but the launcher we
@@ -172,11 +223,12 @@ def setupwraith_owns_wifi(dev):
     return any("setupwraith" in owner for owner in owners)
 
 
-def asks_for_input_hardware(dev, name):
+def asks_for_input_hardware(dev, name, sdk):
     """Whether the package itself asks for TV_INPUT_HARDWARE, i.e. it drives the HDMI/AV inputs.
 
     True or False from a dump that can be read; None when the dump shows neither a requested nor a
-    granted permission block, so the check could not run — Android 5.x prints neither (#1753)."""
+    granted permission block, so the check could not run — Android 5.x prints neither (#1753); HUNG
+    when the watchdog has switched every dump off. `sdk` is ro.build.version.sdk, None if unread."""
     dump = recovery.shell(dev, f"dumpsys package {name}")
     block = REQUESTED_RE.search(dump)
     if block:
@@ -188,6 +240,12 @@ def asks_for_input_hardware(dev, name):
         # Lollipop's per-package dump has no permission block but lists what serves the input
         # service: the decisive check the requested-permission grep stands in for.
         return "android.media.tv.TvInputService" in dump
+    if "hung system process" in dump:
+        return HUNG
+    if sdk is not None and sdk >= 23 and f"Package [{name}]" in dump:
+        # From Android 6.0 a package that asks for anything has a requested block, so a readable dump
+        # without one asks for nothing (#2398), the same as disable.sh.
+        return False
     return None
 
 
@@ -222,11 +280,19 @@ def safety_checks(dev, names):
                    "showed none); set FORCE_SETUPWRAITH=1 if the TV uses Ethernet")
             skipped.append((SETUPWRAITH, why))
     if not os.environ.get("TVINPUT_ALLOW"):
+        sdk = recovery.shell(dev, "getprop ro.build.version.sdk")
+        sdk = int(sdk) if sdk.isdigit() else None
         for name in names:
             if any(name == skipped_name for skipped_name, _ in skipped):
                 continue
-            hw = asks_for_input_hardware(dev, name)
-            if hw is None:
+            hw = asks_for_input_hardware(dev, name, sdk)
+            if hw is HUNG:
+                skipped.append((name, "the TV answers dumpsys with \"Service dumps disabled due to hung "
+                                      "system process\", so the input-driver check cannot read it: "
+                                      "reboot the TV first (tools/tv.py --reboot), then run --fix "
+                                      "again; TVINPUT_ALLOW=1 is not the way past this, the check "
+                                      "did not run"))
+            elif hw is None:
                 # Fail closed, the same as disable.sh: a dump this firmware cannot be read from
                 # keeps the package on (#1753), and the owner is told what it costs.
                 skipped.append((name, "could not check whether it drives the HDMI/AV inputs (the "
@@ -342,7 +408,8 @@ def main():
     # read_list validates every name before anything is sent to the TV: its entries end up in the
     # TV's shell, and a list edited by hand since then is not to be trusted.
     try:
-        listed = recovery.read_list(list_path)
+        # A name the list repeats is still one package: counted, reported and disabled once.
+        listed = list(dict.fromkeys(recovery.read_list(list_path)))
     except OSError as e:
         # A path typed wrong or a list that moved after a git pull is a command-line mistake, not a
         # TV that drifted: exit 2, not the 1 a weekly job reads as drift.
@@ -416,6 +483,23 @@ def main():
                              f"against it; there is no report and nothing was changed. Check the "
                              f"package name of the launcher Home should be on, and run this again.\n")
             return 2
+        if preferred:
+            # Installed is not enough: a typo that lands on another app (com.android.vending) made
+            # every run report Home drift that no --fix could clear, and --fix then stopped in
+            # launcher_to_use with exit 1. Judged only when the TV listed a real HOME activity: a
+            # firmware without a working `cmd` lists none, and one still locked after a reboot lists
+            # only its FallbackHome placeholders, and then nothing can be told apart.
+            claims = [c for c in home_activities(dev) if not FALLBACK_HOME_RE.search(c)]
+            if claims and not any(home_of(c) == preferred for c in claims):
+                if preferred in disabled:
+                    why = (f"{preferred} is installed but disabled, so it answers no HOME activity: "
+                           f"turn it back on (pm enable --user 0 {preferred}) or name the launcher "
+                           f"Home should be on")
+                else:
+                    why = (f"{preferred} is installed but answers no HOME activity on this TV, so "
+                           f"Home cannot be checked against it: name the launcher Home should be on")
+                sys.stderr.write(f"{why}. There is no report and nothing was changed.\n")
+                return 2
         code = report(list_path, listed, home, back_on, gone, home_drifted, expected)
         if code and wanted:
             # restore.sh puts back only what the recovery record holds, so before anything is disabled,

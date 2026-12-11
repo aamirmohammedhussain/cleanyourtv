@@ -168,6 +168,9 @@ class RestoreStockLauncherTest(unittest.TestCase):
         self.clear_sent()
         env = dict(os.environ, TV_HOST="192.168.1.50", HOME=str(self.home),
                    FAKE_TV_STATE=str(self.state_path))
+        # Path.home() reads USERPROFILE on Windows, not HOME: without it the record lands in the real ~.
+        if os.name == "nt":
+            env["USERPROFILE"] = env["HOME"]
         result = subprocess.run([PWSH, "-NoProfile", "-File", str(tools / "restore.ps1"),
                                  str(self.list_path)], cwd=self.repo, env=env, capture_output=True,
                                 text=True, timeout=120)
@@ -182,6 +185,14 @@ class StockLaunchersInStepTest(unittest.TestCase):
         ps1 = (ROOT / "launcher" / "build-and-install.ps1").read_text(encoding="utf-8")
         sh_known = re.search(r'^KNOWN_STOCK_LAUNCHERS="([^"]+)"', sh, re.M).group(1).split()
         ps1_known = re.findall(r"'([^']+)'", re.search(r"^\$knownStock = @\(([^)]*)\)", ps1, re.M).group(1))
+        self.assertEqual(list(recovery.STOCK_LAUNCHERS), sh_known)
+        self.assertEqual(list(recovery.STOCK_LAUNCHERS), ps1_known)
+
+    def test_the_disable_scripts_last_resort_lists_match_too(self):
+        sh = (ROOT / "tools" / "disable.sh").read_text(encoding="utf-8")
+        ps1 = (ROOT / "tools" / "disable.ps1").read_text(encoding="utf-8")
+        sh_known = re.search(r'^KNOWN_LAUNCHERS="([^"]+)"', sh, re.M).group(1).split()
+        ps1_known = re.findall(r"'([^']+)'", re.search(r"^\$knownLaunchers = @\(([^)]*)\)", ps1, re.M).group(1))
         self.assertEqual(list(recovery.STOCK_LAUNCHERS), sh_known)
         self.assertEqual(list(recovery.STOCK_LAUNCHERS), ps1_known)
 

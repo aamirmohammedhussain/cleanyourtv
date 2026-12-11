@@ -26,6 +26,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.TURN_SCREEN_ON"
         tools:ignore="ProtectedPermissions" />
+    <!-- Only so Hisense's Launch Management can list the launcher (BootListing below); nothing runs at boot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- YaOS (Yandex TV OS): HDMI, AV and the tuner all play in com.yandex.tv.live, whose activities require
          this permission (protection level normal, so it is granted at install). Ignored on other TVs. -->
     <uses-permission android:name="yandex.tv.permission.ACCESS_TV_SOURCE" />
@@ -33,6 +35,8 @@
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
     <queries>
+        <!-- Fire TV: the Appstore advertises only a LAUNCHER activity, so it is added to the grid separately. -->
+        <package android:name="com.amazon.venezia" />
         <!-- The standard settings handlers, so package visibility doesn't hide them and send the pills to a vendor fallback by mistake. -->
         <intent>
             <action android:name="android.settings.SETTINGS" />
@@ -103,6 +107,9 @@
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.COMMON_HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <!-- ColorOS TV: boot only promotes a HOME that declares this category.
+                     docs/devices/oppo-k9-55-oppocnm632.md (prior art: aerial-tv oppo-coloros-tv.md). -->
+                <category android:name="com.heytap.tv.launcher.category.MODERN_HOME" />
             </intent-filter>
             <!-- Listed in the TV's own app list, so it can be opened from the stock home screen too. -->
             <intent-filter>
@@ -149,7 +156,7 @@
             android:exported="false"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:theme="@style/Theme.TvHome" />
         <!-- Home button for remotes that send KEYCODE_ALL_APPS (Xiaomi). Opt-in: HOME_KEY_SERVICE=1
              build-and-install.sh; see HomeKeyService. -->
         <service
@@ -242,6 +249,21 @@
             android:permission="android.permission.WRITE_SECURE_SETTINGS">
             <intent-filter>
                 <action android:name="com.gathin.tvhome.GUARD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Does nothing. Hisense songshan (Android 11) lets a third-party app's process start in the background,
+             which the remote's accessibility helpers need after a restart, only when the app is switched on in
+             Device Assistant > App Manager > Self-launched applications, and that screen lists only apps with a
+             BOOT_COMPLETED receiver that the manifest declares enabled; the state an app sets at run time does not
+             count (#3304). So it is disabled in every build but one made with BOOT_LISTING=1 (build-and-install),
+             and changes nothing on other TVs. -->
+        <receiver
+            android:name=".BootListing"
+            android:enabled="${bootListing}"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
