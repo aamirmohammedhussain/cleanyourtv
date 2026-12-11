@@ -1,8 +1,11 @@
 package com.gathin.tvhome;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.os.Handler;
@@ -34,8 +37,18 @@ import java.util.List;
  * overwritten; that write calls the observer again. The change our own write causes finds nothing missing and ends
  * there. At most {@link #MAX_READDS} re-adds in any {@link #WINDOW_MS}: one more within it pauses the repair for
  * {@link #PAUSE_MS}, then it starts again with a fresh window, so a fight with the firmware stays bounded however long
- * Home runs, and a process that lives for days still repairs a later change. Needs WRITE_SECURE_SETTINGS
- * (RESTORE_KEY_SERVICES=1 at install); without it, or with the list empty, nothing is watched.
+ * Home runs, and a process that lives for days still repairs a later change. Only a write that landed counts: a
+ * compare-and-set the firmware beat writes nothing, and its write calls the observer again anyway.
+ *
+ * The same stick's observer also empties the list at every screen-off and every screen-on, and a du "ruwido BLE
+ * Keyboard" remote that reconnects after a boot sends KEY_POWER about 190 ms later, so one boot could see a boot wipe,
+ * a sleep wipe and a wake wipe within a minute. At 5 re-adds, with lost races counted too, that spent the window, and a
+ * wipe ten minutes later fell into the pause with the remote's keys dead; hence {@link #MAX_READDS} 12. A screen-on
+ * (and the user-present that follows it) also schedules a check: the pause's own follow-up is posted on the main
+ * Handler, whose uptime clock stops while the set sleeps, so after a standby it comes late, while the budget runs on
+ * elapsedRealtime.
+ * {@link #repairNow} clears the budget and the pause, for a repair the owner asks for. Needs
+ * WRITE_SECURE_SETTINGS (RESTORE_KEY_SERVICES=1 at install); without it, or with the list empty, nothing is watched.
  */
 final class KeepKeyServices {
     private static final String TAG = "TvHome.KeepKeys";
@@ -43,7 +56,7 @@ final class KeepKeyServices {
     static final List<String> HELPERS = Collections.unmodifiableList(Arrays.asList("HomeKeyService", "InputKeyService"));
     /** How long both settings have to stay still before a check. */
     static final long SETTLE_MS = 1000;
-    static final int MAX_READDS = 5;
+    static final int MAX_READDS = 12;
     static final long WINDOW_MS = 10 * 60_000L;
     static final long PAUSE_MS = 30 * 60_000L;
 
@@ -97,8 +110,31 @@ final class KeepKeyServices {
             main = handler;
             task = () -> new Thread(() -> keep(app), "KeepKeyServices").start();
             observer = watcher;
+            watchScreenOn(app);
         }
         schedule();
+    }
+
+    /**
+     * The firmware empties the list at screen-on too (Skyworth HP4609, C3.2.5); the observer sees that, but a check
+     * at wake also catches a pause that ran out while the set slept. Both broadcasts within a second are one check.
+     * System broadcasts, so no export flag is needed (as GuardKeep's screen-on receiver).
+     */
+    private static void watchScreenOn(Context app) {
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                schedule();
+            }
+        };
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        try {
+            app.registerReceiver(receiver, filter);
+        } catch (RuntimeException e) {
+            // The observer still works without it.
+            Log.w(TAG, "keep_key_services: cannot watch screen-on: " + e);
+        }
     }
 
     /** Home is back in front: one more check, in case a change came before the observer did. A no-op while off. */
@@ -110,6 +146,19 @@ final class KeepKeyServices {
     private static void schedule() {
         main.removeCallbacks(task);
         main.postDelayed(task, SETTLE_MS);
+    }
+
+    /**
+     * Launcher settings' Repair remote keys: forgets the re-adds counted so far and any pause, then checks once,
+     * straight away. Blocks on Settings I/O, so call it off the main thread. Without keep_key_services nothing is
+     * watched and the check finds nothing to keep.
+     */
+    static void repairNow(Context context) {
+        Context app = context.getApplicationContext();
+        synchronized (KeepKeyServices.class) {
+            budget.reset();
+            keep(app);
+        }
     }
 
     /** One check, off the main thread like ServiceRepair's writes: puts back what the list lost, within the budget. */
@@ -128,16 +177,21 @@ final class KeepKeyServices {
             List<String> lost = missing(list, app.getPackageName(), classes);
             // Nothing missing, which is also what the change from our own write finds: no write, no loop.
             if (lost.isEmpty()) return;
-            if (!budget.take(SystemClock.elapsedRealtime())) {
+            long now = SystemClock.elapsedRealtime();
+            if (!budget.allows(now)) {
                 // Logged once per pause: during it keep() returns before reading anything.
                 Log.w(TAG, "keep_key_services: the accessibility list lost a helper again after " + MAX_READDS
-                        + " put-backs in 10 minutes; pausing for 30 minutes");
-                // Nothing may change in the meantime, so look again when the pause is over.
-                main.postDelayed(KeepKeyServices::schedule, PAUSE_MS);
+                        + " put-backs in " + WINDOW_MS / 60_000 + " minutes; pausing for " + PAUSE_MS / 60_000
+                        + " minutes");
+                // Nothing may change in the meantime, so look again when the pause is over. No Handler when the
+                // observer could not be registered and repairNow() is the caller.
+                if (main != null) main.postDelayed(KeepKeyServices::schedule, PAUSE_MS);
                 return;
             }
-            // Only over the list just read: a firmware write since then stays, and its change calls us again.
+            // Only over the list just read: a firmware write since then stays, and its change calls us again. A write
+            // that lost that race changed nothing, so it costs nothing from the budget.
             if (!ServiceRepair.replaceList(cr, list, withHelpers(list, app.getPackageName(), lost))) return;
+            budget.record(now);
             Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
             Log.i(TAG, "keep_key_services: put " + lost + " back on the accessibility list");
         } catch (RuntimeException e) {
@@ -204,7 +258,8 @@ final class KeepKeyServices {
 
     /**
      * At most {@code max} re-adds in any {@code windowMs}. The first one over that starts a pause of {@code pauseMs},
-     * in which nothing is allowed; after it the count starts again from an empty window.
+     * in which nothing is allowed; after it the count starts again from an empty window. {@link #allows} asks before a
+     * write and {@link #record} counts it once it landed; {@link #take} is both at once.
      */
     static final class Budget {
         private final int max;
@@ -222,6 +277,16 @@ final class KeepKeyServices {
 
         /** True, and counted, when one more re-add at {@code now} fits; false during a pause, or when it starts one. */
         boolean take(long now) {
+            if (!allows(now)) return false;
+            record(now);
+            return true;
+        }
+
+        /**
+         * True when one more re-add at {@code now} fits, without counting it; false during a pause, or when it starts
+         * one (the window is full).
+         */
+        boolean allows(long now) {
             if (pausedAt(now)) return false;
             if (paused) {
                 paused = false;
@@ -233,8 +298,19 @@ final class KeepKeyServices {
                 pausedUntil = now + pauseMs;
                 return false;
             }
-            times.addLast(now);
             return true;
+        }
+
+        /** A re-add written at {@code now}: it counts against the window from then on. */
+        void record(long now) {
+            times.addLast(now);
+        }
+
+        /** Nothing counted and no pause, as a new process starts. */
+        void reset() {
+            times.clear();
+            paused = false;
+            pausedUntil = 0;
         }
 
         /** True while a pause started by {@link #take} has not run out at {@code now}. */
