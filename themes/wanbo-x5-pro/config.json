@@ -43,5 +43,7 @@
     "InputKeyService"
   ],
   "grid_top": 32,
-  "wake_after_boot_power": true
+  "wake_after_boot_power": true,
+  "adb_wifi_on_boot": true,
+  "wake_after_boot_power_seconds": 120
 }
