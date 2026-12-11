@@ -967,8 +967,9 @@ running back on the list the next time it starts; a helper turned off in Setting
   12 put-backs in any 10 minutes, counting only writes that landed (a write the firmware beat costs
   nothing): one more pauses it for 30 minutes (one warning in `logcat`), then it starts counting again. A
   boot, a sleep from the remote straight after it and the wake that follows already make three; at 5 a
-  wipe ten minutes later fell into the pause and the remote's keys stayed dead. Each put-back is one
-  `TvHome.KeepKeys` line in `logcat`:
+  wipe ten minutes later fell into the pause and the remote's keys stayed dead. Without ADB, Launcher settings'
+  **Repair remote keys** row (shown when the launcher holds `WRITE_SECURE_SETTINGS`) puts the helpers back and
+  ends a pause at once. Each put-back is one `TvHome.KeepKeys` line in `logcat`:
 
   ```sh
   tools/tv.py "dumpsys settings | grep 'name:enabled_accessibility_services'"

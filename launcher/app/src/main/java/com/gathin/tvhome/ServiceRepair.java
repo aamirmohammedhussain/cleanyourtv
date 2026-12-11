@@ -34,6 +34,11 @@ final class ServiceRepair {
         prefs(context).edit().remove(service.getName()).apply();
     }
 
+    /** The helpers' class names recorded as running; empty with restore_key_services off. Reads SharedPreferences. */
+    static List<String> recorded(Context context) {
+        return new ArrayList<>(prefs(context).getAll().keySet());
+    }
+
     static void restore(Context context) {
         if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 != PackageManager.PERMISSION_GRANTED) return;

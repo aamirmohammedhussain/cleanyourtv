@@ -77,6 +77,31 @@ public class KeepKeyServicesTest {
                 Collections.singletonList(HOME)).isEmpty());
     }
 
+    @Test public void repairPutsBackTheConfiguredHelpers() {
+        // Launcher settings' Repair remote keys: keep_key_services wins over any record.
+        assertEquals(Collections.singletonList("InputKeyService"), KeepKeyServices.repairHelpers(
+                Collections.singletonList("InputKeyService"), Collections.singletonList(HOME)));
+        assertEquals(Arrays.asList("HomeKeyService", "InputKeyService"), KeepKeyServices.repairHelpers(
+                Arrays.asList("HomeKeyService", "InputKeyService"), Collections.emptyList()));
+    }
+
+    @Test public void repairWithoutConfigUsesTheHelpersLastSeenRunning() {
+        // restore_key_services' record (ServiceRepair): full class names, in HELPERS order whatever the record's.
+        assertEquals(Collections.singletonList("HomeKeyService"),
+                KeepKeyServices.repairHelpers(Collections.emptyList(), Collections.singletonList(HOME)));
+        assertEquals(Arrays.asList("HomeKeyService", "InputKeyService"),
+                KeepKeyServices.repairHelpers(Collections.singletonList("GuardRevival"), Arrays.asList(INPUT, HOME)));
+        assertEquals(Collections.singletonList("InputKeyService"), KeepKeyServices.repairHelpers(
+                Collections.emptyList(), Arrays.asList("com.example.Other", null, INPUT)));
+    }
+
+    @Test public void repairWithNeitherPutsBackBoth() {
+        assertEquals(KeepKeyServices.HELPERS,
+                KeepKeyServices.repairHelpers(Collections.emptyList(), Collections.emptyList()));
+        assertEquals(KeepKeyServices.HELPERS, KeepKeyServices.repairHelpers(
+                Collections.singletonList("homekeyservice"), Collections.singletonList("com.example.Other")));
+    }
+
     private static final int MAX = KeepKeyServices.MAX_READDS;
 
     private static KeepKeyServices.Budget budget() {

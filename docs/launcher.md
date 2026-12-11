@@ -69,6 +69,13 @@ The launcher's own page has these rows, top to bottom:
   Wireless debugging (TLS, a random port, paired hosts only), not `adb tcpip 5555`, but it is still a debug port
   open on the network, for the weeks a TV is being set up. It wins over `adb_wifi_on_boot` in `config.xml` or the
   theme, and a theme push leaves it; Follow theme clears it.
+- **Repair remote keys**, only when the launcher holds `WRITE_SECURE_SETTINGS` (`RESTORE_KEY_SERVICES=1` at
+  install): puts the remote's key helpers back on the accessibility list, other apps' services left in place,
+  and switches accessibility on, then shows "Remote keys repaired". It puts back the helpers `keep_key_services`
+  names; without any, the ones last seen running (with `restore_key_services`); otherwise both `HomeKeyService` and
+  `InputKeyService`. It also ends a `keep_key_services` pause and clears its count. For firmware that empties the
+  list (the Skyworth stick in a Wanbo X5 Pro, `C3.2.5`), when the remote's Home, Settings or app buttons stop and
+  ADB is not to hand. It saves no choice, so Follow theme leaves nothing behind.
 - **Follow theme (reset on-TV choices)**, which clears every choice above. Pushing or resetting a theme
   clears them too.
 - **Choose default home** opens Android's home picker, and **TV system settings** the TV's own settings

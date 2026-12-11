@@ -18,6 +18,7 @@ import android.util.Log;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
@@ -46,9 +47,9 @@ import java.util.List;
  * wipe ten minutes later fell into the pause with the remote's keys dead; hence {@link #MAX_READDS} 12. A screen-on
  * (and the user-present that follows it) also schedules a check: the pause's own follow-up is posted on the main
  * Handler, whose uptime clock stops while the set sleeps, so after a standby it comes late, while the budget runs on
- * elapsedRealtime.
- * {@link #repairNow} clears the budget and the pause, for a repair the owner asks for. Needs
- * WRITE_SECURE_SETTINGS (RESTORE_KEY_SERVICES=1 at install); without it, or with the list empty, nothing is watched.
+ * elapsedRealtime. Launcher settings' Repair remote keys row ({@link #repair}) clears the budget and the pause
+ * ({@link #repairNow}). Needs WRITE_SECURE_SETTINGS (RESTORE_KEY_SERVICES=1 at install); without it, or with the
+ * list empty, nothing is watched.
  */
 final class KeepKeyServices {
     private static final String TAG = "TvHome.KeepKeys";
@@ -59,6 +60,10 @@ final class KeepKeyServices {
     static final int MAX_READDS = 12;
     static final long WINDOW_MS = 10 * 60_000L;
     static final long PAUSE_MS = 30 * 60_000L;
+    /** What {@link #repair} did, for the row's Toast. */
+    static final int REPAIRED = 0, NOT_PERMITTED = 1, LIST_BUSY = 2, FAILED = 3;
+    /** Reads and compare-and-sets before the repair gives up on a list that keeps changing under it. */
+    static final int REPAIR_ATTEMPTS = 3;
 
     /** Null until the first start that names a helper; then registered for the rest of the process. */
     private static ContentObserver observer;
@@ -80,14 +85,8 @@ final class KeepKeyServices {
      */
     static void start(Context context, List<String> names) {
         List<String> helpers = helpers(names);
-        if (helpers.isEmpty()) return;
-        if (context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
-                != PackageManager.PERMISSION_GRANTED) return;
-        List<String> classes = new ArrayList<>();
-        for (String helper : helpers) {
-            classes.add(("HomeKeyService".equals(helper) ? HomeKeyService.class : InputKeyService.class).getName());
-        }
-        wanted = Collections.unmodifiableList(classes);
+        if (helpers.isEmpty() || !permitted(context)) return;
+        wanted = Collections.unmodifiableList(classes(helpers));
         if (observer == null) {
             Context app = context.getApplicationContext();
             Handler handler = new Handler(Looper.getMainLooper());
@@ -137,6 +136,12 @@ final class KeepKeyServices {
         }
     }
 
+    /** The installer granted WRITE_SECURE_SETTINGS (RESTORE_KEY_SERVICES=1): without it nothing here can write. */
+    static boolean permitted(Context context) {
+        return context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
     /** Home is back in front: one more check, in case a change came before the observer did. A no-op while off. */
     static void check() {
         if (observer != null) schedule();
@@ -158,6 +163,44 @@ final class KeepKeyServices {
         synchronized (KeepKeyServices.class) {
             budget.reset();
             keep(app);
+        }
+    }
+
+    /**
+     * Launcher settings' Repair remote keys, off the main thread: puts the helpers back on the accessibility list with
+     * the same compare-and-set as a check (the helpers keep_key_services names; without any, those ServiceRepair last
+     * saw running; without a record, both), switches accessibility on and clears the budget and pause. Every failure
+     * is a result, never a throw, as Home shares this process.
+     */
+    static int repair(Context context, List<String> names) {
+        Context app = context.getApplicationContext();
+        if (!permitted(app)) return NOT_PERMITTED;
+        try {
+            synchronized (KeepKeyServices.class) {
+                List<String> classes = classes(repairHelpers(names, ServiceRepair.recorded(app)));
+                ContentResolver cr = app.getContentResolver();
+                String pkg = app.getPackageName();
+                boolean onList = false;
+                for (int attempt = 0; attempt < REPAIR_ATTEMPTS && !onList; attempt++) {
+                    String list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                    List<String> lost = missing(list, pkg, classes);
+                    onList = lost.isEmpty() || ServiceRepair.replaceList(cr, list, withHelpers(list, pkg, lost));
+                }
+                if (!onList) {
+                    Log.w(TAG, "Repair remote keys: the accessibility list kept changing; nothing written");
+                    return LIST_BUSY;
+                }
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+                Log.i(TAG, "Repair remote keys: " + classes + " on the accessibility list, accessibility on");
+                repairNow(app);
+                return REPAIRED;
+            }
+        } catch (SecurityException e) {
+            Log.w(TAG, "Repair remote keys: refused: " + e);
+            return NOT_PERMITTED;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Repair remote keys: cannot read or write the accessibility settings: " + e);
+            return FAILED;
         }
     }
 
@@ -209,6 +252,33 @@ final class KeepKeyServices {
         for (String name : names) {
             String helper = name == null ? "" : name.trim();
             if (HELPERS.contains(helper) && !out.contains(helper)) out.add(helper);
+        }
+        return out;
+    }
+
+    /**
+     * The helpers Repair remote keys puts back: those {@code names} (keep_key_services) names; with none, those whose
+     * class ServiceRepair recorded as running (restore_key_services); with no record either, both.
+     */
+    static List<String> repairHelpers(List<String> names, Collection<String> recorded) {
+        List<String> out = helpers(names);
+        if (!out.isEmpty()) return out;
+        for (String helper : HELPERS) {
+            for (String cls : recorded) {
+                if (cls != null && cls.endsWith("." + helper)) {
+                    out.add(helper);
+                    break;
+                }
+            }
+        }
+        return out.isEmpty() ? new ArrayList<>(HELPERS) : out;
+    }
+
+    /** The helpers' class names, which stay in com.gathin.tvhome whatever the application id. */
+    private static List<String> classes(List<String> helpers) {
+        List<String> out = new ArrayList<>();
+        for (String helper : helpers) {
+            out.add(("HomeKeyService".equals(helper) ? HomeKeyService.class : InputKeyService.class).getName());
         }
         return out;
     }

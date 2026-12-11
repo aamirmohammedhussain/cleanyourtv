@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
@@ -45,6 +47,8 @@ public final class LauncherSettingsActivity extends Activity {
     private boolean advancedEffects;
     /** adb_wifi_on_boot as Config read it: the on-TV choice, or config.xml and the theme's when there is none. */
     private boolean adbWifiOnBoot;
+    /** A Repair remote keys press is running; a second press waits for its Toast. Main thread only. */
+    private boolean repairingKeys;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -153,6 +157,16 @@ public final class LauncherSettingsActivity extends Activity {
                 refresh();
             });
         }
+        // Repair remote keys: only where the installer granted WRITE_SECURE_SETTINGS (RESTORE_KEY_SERVICES=1), the one
+        // grant the repair needs, as the Wireless debugging row. For the Skyworth stick in a Wanbo X5 Pro (C3.2.5),
+        // whose firmware empties the accessibility list at boot, sleep and wake, when keep_key_services is paused.
+        if (KeepKeyServices.permitted(this)) {
+            View repairKeys = findViewById(R.id.repairKeysChoice);
+            repairKeys.setVisibility(View.VISIBLE);
+            findViewById(R.id.repairKeysHint).setVisibility(View.VISIBLE);
+            List<String> keep = config.keepKeyServices;
+            repairKeys.setOnClickListener(v -> repairKeys(keep));
+        }
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
             if (!hasOnTvChoices()) return;
@@ -181,6 +195,35 @@ public final class LauncherSettingsActivity extends Activity {
         refresh();
         if (config.launcherSettingsButton) reorderChoice.requestFocus();
         else columnChoices[Math.max(0, Math.min(columns - 4, 3))].requestFocus();
+    }
+
+    /** The Settings reads and writes run on a thread of their own; the result comes back as a Toast on main. */
+    private void repairKeys(List<String> keep) {
+        if (repairingKeys) return;
+        repairingKeys = true;
+        android.content.Context app = getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        try {
+            new Thread(() -> {
+                int result;
+                try {
+                    result = KeepKeyServices.repair(app, keep);
+                } catch (RuntimeException e) {
+                    result = KeepKeyServices.FAILED;
+                }
+                final int message = result == KeepKeyServices.REPAIRED ? R.string.repair_keys_done
+                        : result == KeepKeyServices.NOT_PERMITTED ? R.string.repair_keys_not_permitted
+                        : result == KeepKeyServices.LIST_BUSY ? R.string.repair_keys_busy
+                        : R.string.repair_keys_failed;
+                main.post(() -> {
+                    repairingKeys = false;
+                    Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
+                });
+            }, "RepairRemoteKeys").start();
+        } catch (RuntimeException e) {
+            repairingKeys = false;
+            Toast.makeText(app, R.string.repair_keys_failed, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void reverseRow(TextView[] views) {

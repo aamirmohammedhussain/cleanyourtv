@@ -178,11 +178,12 @@
          helper back, other apps' services left in place, writing only over the list it read; it also looks at every
          screen-on, as that stick empties the list at each screen-off and screen-on too. At most 12 put-backs that
          landed in any 10 minutes (a write the firmware beat does not count): one more pauses it for 30 minutes, after
-         which it starts counting again. Different from restore_key_services, which puts the helpers back once, when
-         Home starts after a force stop. A helper named here comes back even when turned off in Settings while Home
-         runs: take it out of this list first. Needs
-         WRITE_SECURE_SETTINGS, granted by RESTORE_KEY_SERVICES=1 (-RestoreKeyServices on Windows). Also
-         "keep_key_services": ["HomeKeyService", "InputKeyService"] in a theme's config.json. Leave empty to omit. -->
+         which it starts counting again; the Repair remote keys row in Launcher settings (shown with
+         WRITE_SECURE_SETTINGS) puts them back at once and ends a pause. Different from restore_key_services, which
+         puts the helpers back once, when Home starts after a force stop. A helper named here comes back even when
+         turned off in Settings while Home runs: take it out of this list first. Needs WRITE_SECURE_SETTINGS, granted
+         by RESTORE_KEY_SERVICES=1 (-RestoreKeyServices on Windows). Also "keep_key_services": ["HomeKeyService",
+         "InputKeyService"] in a theme's config.json. Leave empty to omit. -->
     <string-array name="keep_key_services" translatable="false">
     </string-array>
     <!-- Android 11 and later switch Wireless debugging off at every boot. true: the first Home of each boot turns it

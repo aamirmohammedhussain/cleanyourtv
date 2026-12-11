@@ -134,6 +134,23 @@
             android:visibility="gone" />
 
         <TextView
+            android:id="@+id/repairKeysChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="28dp"
+            android:text="@string/repair_keys"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/repairKeysHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="7dp"
+            android:text="@string/repair_keys_hint"
+            android:textColor="#FFACB8C1"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/followThemeChoice"
             style="@style/SettingsRow"
             android:layout_marginTop="18dp"
