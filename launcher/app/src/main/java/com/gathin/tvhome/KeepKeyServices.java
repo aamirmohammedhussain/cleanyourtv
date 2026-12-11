@@ -61,9 +61,11 @@ final class KeepKeyServices {
     static final long WINDOW_MS = 10 * 60_000L;
     static final long PAUSE_MS = 30 * 60_000L;
     /** What {@link #repair} did, for the row's Toast. */
-    static final int REPAIRED = 0, NOT_PERMITTED = 1, LIST_BUSY = 2, FAILED = 3;
+    static final int REPAIRED = 0, NOT_PERMITTED = 1, LIST_BUSY = 2, FAILED = 3, CHANGED = 4;
     /** Reads and compare-and-sets before the repair gives up on a list that keeps changing under it. */
     static final int REPAIR_ATTEMPTS = 3;
+    /** The pause between the repair's add, remove and add, as ServiceRepair.restore's cycle. */
+    static final long CYCLE_MS = 1000;
 
     /** Null until the first start that names a helper; then registered for the rest of the process. */
     private static ContentObserver observer;
@@ -85,33 +87,50 @@ final class KeepKeyServices {
      */
     static void start(Context context, List<String> names) {
         List<String> helpers = helpers(names);
-        if (helpers.isEmpty() || !permitted(context)) return;
+        if (helpers.isEmpty() || !permitted(context)) {
+            stop();
+            return;
+        }
         wanted = Collections.unmodifiableList(classes(helpers));
         if (observer == null) {
             Context app = context.getApplicationContext();
             Handler handler = new Handler(Looper.getMainLooper());
+            // Before the observer is registered: a change it sees calls schedule(), which needs both.
+            main = handler;
+            task = () -> new Thread(() -> keep(app), "KeepKeyServices").start();
             ContentObserver watcher = new ContentObserver(handler) {
                 @Override
                 public void onChange(boolean selfChange) {
                     schedule();
                 }
             };
+            ContentResolver cr = app.getContentResolver();
             try {
-                ContentResolver cr = app.getContentResolver();
                 cr.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
                         false, watcher);
                 cr.registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
                         false, watcher);
             } catch (RuntimeException e) {
                 Log.w(TAG, "keep_key_services: cannot watch the accessibility settings: " + e);
+                try {
+                    cr.unregisterContentObserver(watcher);   // half registered: the next start tries again
+                } catch (RuntimeException ignored) {
+                    // Nothing was registered.
+                }
                 return;
             }
-            main = handler;
-            task = () -> new Thread(() -> keep(app), "KeepKeyServices").start();
             observer = watcher;
             watchScreenOn(app);
         }
         schedule();
+    }
+
+    /**
+     * Home's onCreate with keep_key_services empty, as after a theme push that drops it: the observer and the
+     * screen-on receiver stay registered for the process, but with nothing wanted every check ends at once.
+     */
+    static void stop() {
+        wanted = Collections.emptyList();
     }
 
     /**
@@ -167,10 +186,13 @@ final class KeepKeyServices {
     }
 
     /**
-     * Launcher settings' Repair remote keys, off the main thread: puts the helpers back on the accessibility list with
-     * the same compare-and-set as a check (the helpers keep_key_services names; without any, those ServiceRepair last
-     * saw running; without a record, both), switches accessibility on and clears the budget and pause. Every failure
-     * is a result, never a throw, as Home shares this process.
+     * Launcher settings' Repair remote keys, off the main thread: the helpers (those keep_key_services names; without
+     * any, those ServiceRepair last saw running; without a record, both) go through ServiceRepair.restore's add,
+     * remove, add a second apart, each step a compare-and-set, then accessibility is switched on and the budget and
+     * pause are cleared. The cycle and not a plain add, because a helper that is on the list but marked crashed
+     * (Hisense songshan, #3404) is bound again only after Android sees it leave the list. Holds the class lock, so a
+     * keep_key_services check waits for the cycle instead of racing its last add. Every failure is a result, never a
+     * throw, as Home shares this process.
      */
     static int repair(Context context, List<String> names) {
         Context app = context.getApplicationContext();
@@ -180,21 +202,40 @@ final class KeepKeyServices {
                 List<String> classes = classes(repairHelpers(names, ServiceRepair.recorded(app)));
                 ContentResolver cr = app.getContentResolver();
                 String pkg = app.getPackageName();
-                boolean onList = false;
-                for (int attempt = 0; attempt < REPAIR_ATTEMPTS && !onList; attempt++) {
+                String without = null;
+                String with = null;
+                for (int attempt = 0; attempt < REPAIR_ATTEMPTS && with == null; attempt++) {
                     String list = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-                    List<String> lost = missing(list, pkg, classes);
-                    onList = lost.isEmpty() || ServiceRepair.replaceList(cr, list, withHelpers(list, pkg, lost));
+                    String others = withoutHelpers(list, pkg, classes);
+                    String full = withHelpers(others, pkg, classes);
+                    if (ServiceRepair.replaceList(cr, list, full)) {
+                        without = others;
+                        with = full;
+                    }
                 }
-                if (!onList) {
+                if (with == null) {
                     Log.w(TAG, "Repair remote keys: the accessibility list kept changing; nothing written");
                     return LIST_BUSY;
                 }
+                Thread.sleep(CYCLE_MS);
+                if (!ServiceRepair.replaceList(cr, with, without)) {
+                    Log.w(TAG, "Repair remote keys: the accessibility list changed after the add; cycle stopped");
+                    return CHANGED;
+                }
+                Thread.sleep(CYCLE_MS);
+                if (!ServiceRepair.replaceList(cr, without, with)) {
+                    Log.w(TAG, "Repair remote keys: the accessibility list changed after the removal; " + classes
+                            + " may be off it");
+                    return CHANGED;
+                }
                 Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-                Log.i(TAG, "Repair remote keys: " + classes + " on the accessibility list, accessibility on");
+                Log.i(TAG, "Repair remote keys: " + classes + " added, removed and added again, accessibility on");
                 repairNow(app);
                 return REPAIRED;
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return FAILED;
         } catch (SecurityException e) {
             Log.w(TAG, "Repair remote keys: refused: " + e);
             return NOT_PERMITTED;
@@ -295,6 +336,19 @@ final class KeepKeyServices {
             if (!named) out.add(cls);
         }
         return out;
+    }
+
+    /** The enabled list without these helpers, short or in full; every other entry stays, in its place. */
+    static String withoutHelpers(String list, String pkg, List<String> classes) {
+        List<String> out = new ArrayList<>();
+        for (String entry : entries(list)) {
+            boolean helper = false;
+            for (String cls : classes) {
+                if (names(entry, pkg, cls)) helper = true;
+            }
+            if (!helper) out.add(entry);
+        }
+        return String.join(":", out);
     }
 
     /** The enabled list with these helpers added at the end; every entry already on it stays, in its place. */

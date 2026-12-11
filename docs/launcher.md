@@ -105,8 +105,9 @@ The launcher's own page has these rows, top to bottom:
   open on the network, for the weeks a TV is being set up. It wins over `adb_wifi_on_boot` in `config.xml` or the
   theme, and a theme push leaves it; Follow theme clears it.
 - **Repair remote keys**, only when the launcher holds `WRITE_SECURE_SETTINGS` (`RESTORE_KEY_SERVICES=1` at
-  install): puts the remote's key helpers back on the accessibility list, other apps' services left in place,
-  and switches accessibility on, then shows "Remote keys repaired". It puts back the helpers `keep_key_services`
+  install): takes the remote's key helpers off the accessibility list and puts them back, a second apart, other
+  apps' services left in place, so a helper Android marked crashed is bound again, then switches accessibility on
+  and shows "Remote keys repaired"; if something else changes the list meanwhile it stops and says so. It puts back the helpers `keep_key_services`
   names; without any, the ones last seen running (with `restore_key_services`); otherwise both `HomeKeyService` and
   `InputKeyService`. It also ends a `keep_key_services` pause and clears its count. For firmware that empties the
   list (the Skyworth stick in a Wanbo X5 Pro, `C3.2.5`), when the remote's Home, Settings or app buttons stop and

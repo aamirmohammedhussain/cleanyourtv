@@ -55,6 +55,8 @@ SCREENSHOT_WANTED = {
     "tile_menu", "top_menu", "vpn_app", "wallpaper", "wallpaper_captions", "wallpaper_dim",
     "wallpaper_moods", "wallpaper_order", "wallpaper_true_color", "wait_storage", "wifi_label_width",
     "wifi_status_color",
+    # fork: no TV screenshot yet
+    "grid_top", "keep_key_services", "adb_wifi_on_boot", "wake_after_boot_power", "wake_after_boot_power_seconds",
 }
 
 

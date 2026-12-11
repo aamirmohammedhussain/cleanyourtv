@@ -231,6 +231,7 @@ public final class LauncherSettingsActivity extends Activity {
                 final int message = result == KeepKeyServices.REPAIRED ? R.string.repair_keys_done
                         : result == KeepKeyServices.NOT_PERMITTED ? R.string.repair_keys_not_permitted
                         : result == KeepKeyServices.LIST_BUSY ? R.string.repair_keys_busy
+                        : result == KeepKeyServices.CHANGED ? R.string.repair_keys_changed
                         : R.string.repair_keys_failed;
                 main.post(() -> {
                     repairingKeys = false;

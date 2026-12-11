@@ -488,6 +488,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // process runs (Skyworth HP4609 stick, C3.2.5). Watched once per process, not per activity; same grant.
         keepKeyServices = !cfg.keepKeyServices.isEmpty();
         if (keepKeyServices) KeepKeyServices.start(this, cfg.keepKeyServices);
+        else KeepKeyServices.stop();   // emptied by a theme push: an observer from earlier stops putting helpers back
         // adb_wifi_on_boot (config.xml, a theme or its Launcher settings row): Android switches Wireless debugging
         // off at every boot; the first Home of a boot turns it back on, once. Same grant.
         if (cfg.adbWifiOnBoot) AdbWifiOnBoot.apply(this);

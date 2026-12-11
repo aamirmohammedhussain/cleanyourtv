@@ -72,6 +72,7 @@
     <string name="repair_keys_done" translatable="false">Remote keys repaired</string>
     <string name="repair_keys_not_permitted" translatable="false">Not permitted: reinstall the launcher with RESTORE_KEY_SERVICES=1</string>
     <string name="repair_keys_busy" translatable="false">The accessibility list kept changing; try again</string>
+    <string name="repair_keys_changed" translatable="false">Something else changed the accessibility list during the repair; press again</string>
     <string name="repair_keys_failed" translatable="false">Could not repair the remote keys</string>
     <string name="advanced_effects_warning">Adds a lifted tile, icon zoom and smooth colour transitions. May increase memory use; the actual difference depends on your TV.</string>
     <string name="follow_theme">Follow theme (reset on-TV choices)</string>

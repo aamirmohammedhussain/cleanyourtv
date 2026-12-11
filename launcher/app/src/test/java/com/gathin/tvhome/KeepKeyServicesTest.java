@@ -77,6 +77,26 @@ public class KeepKeyServicesTest {
                 Collections.singletonList(HOME)).isEmpty());
     }
 
+    @Test public void theRepairCycleTakesOnlyTheHelpersOff() {
+        // Repair remote keys: add, remove, add, so a helper on the list but marked crashed is bound again (#3404).
+        String others = "com.sdt.hdmi/.MyAccessibilityService:com.example.reader/com.example.reader.Reader";
+        String list = "com.gathin.tvhome/com.gathin.tvhome.HomeKeyService:" + others
+                + ":com.gathin.tvhome/.InputKeyService";
+        assertEquals(others, KeepKeyServices.withoutHelpers(list, PKG, BOTH));
+        assertEquals(others + ":" + BOTH_SHORT,
+                KeepKeyServices.withHelpers(KeepKeyServices.withoutHelpers(list, PKG, BOTH), PKG, BOTH));
+        assertEquals("com.gathin.tvhome/.InputKeyService",
+                KeepKeyServices.withoutHelpers(BOTH_SHORT, PKG, Collections.singletonList(HOME)));
+    }
+
+    @Test public void theRepairCycleOnAnEmptyListAddsBoth() {
+        assertEquals("", KeepKeyServices.withoutHelpers("", PKG, BOTH));
+        assertEquals("", KeepKeyServices.withoutHelpers(null, PKG, BOTH));
+        assertEquals("", KeepKeyServices.withoutHelpers("null", PKG, BOTH));
+        assertEquals(BOTH_SHORT, KeepKeyServices.withHelpers(KeepKeyServices.withoutHelpers(BOTH_SHORT, PKG, BOTH), PKG,
+                BOTH));
+    }
+
     @Test public void repairPutsBackTheConfiguredHelpers() {
         // Launcher settings' Repair remote keys: keep_key_services wins over any record.
         assertEquals(Collections.singletonList("InputKeyService"), KeepKeyServices.repairHelpers(
